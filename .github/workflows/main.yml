@@ -1,0 +1,62 @@
+name: Daily Semicon Report
+
+on:
+  schedule:
+    - cron: '0 22 * * *' # UTC 기준 22시 = 한국 시간 오전 7시
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+      - name: Set up Python
+        uses: actions/setup-python@v2
+        with:
+          python-version: '3.9'
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+      - name: Run Script
+        env:
+          NAVER_PW: ${{ secrets.NAVER_APP_PW }}
+        run: |
+          python <<EOF
+          import requests
+          from bs4 import BeautifulSoup
+          import smtplib
+          import os
+          from email.mime.text import MIMEText
+          from email.mime.multipart import MIMEMultipart
+          from datetime import datetime
+
+          # 뉴스 수집 로직
+          def get_news(keyword):
+              url = f"https://search.naver.com/search.naver?where=news&query={keyword}&sm=tab_opt&sort=1"
+              headers = {"User-Agent": "Mozilla/5.0"}
+              res = requests.get(url, headers=headers)
+              soup = BeautifulSoup(res.text, 'html.parser')
+              articles = soup.select(".news_area")[:5]
+              return [{"title": a.select_one(".news_tit").text, "link": a.select_one(".news_tit")['href']} for a in articles]
+
+          # 메일 발송
+          my_email = "agassitrade@naver.com"
+          app_pw = os.environ['NAVER_PW']
+          today = datetime.now().strftime("%Y-%m-%d")
+          
+          all_news = []
+          for kw in ["HBM 반도체", "AI 추론 반도체"]:
+              all_news.extend(get_news(kw))
+
+          rows = "".join([f"<tr><td style='padding:12px; border:1px solid #ddd;'>{n['title']}</td><td style='padding:12px; border:1px solid #ddd;'><a href='{n['link']}'>기사읽기</a></td></tr>" for n in all_news])
+          html = f"<h2>📊 반도체 리포트 ({today})</h2><table style='width:100%; border-collapse:collapse;'>{rows}</table>"
+
+          msg = MIMEMultipart()
+          msg['Subject'] = f"[VibeCoding] {today} 반도체 뉴스"
+          msg['From'] = my_email
+          msg['To'] = my_email
+          msg.attach(MIMEText(html, 'html'))
+
+          with smtplib.SMTP_SSL("smtp.naver.com", 465) as server:
+              server.login(my_email, app_pw)
+              server.sendmail(my_email, my_email, msg.as_string())
+          EOF
